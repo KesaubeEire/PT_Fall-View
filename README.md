@@ -2,7 +2,8 @@
 
 专为 M-team PT 网站打造的全新瀑布流视图工具，提供更优雅、更高效的种子浏览体验。
 
-[**==> GreasyFork 安装 <==**](https://greasyfork.org/zh-CN/scripts/543925-pt瀑布流视图)  
+[**==> Sleazy Fork 安装 <==**](https://sleazyfork.org/zh-CN/scripts/543925)
+
 [**> GitHub <**](https://github.com/KesaubeEire/PT_Fall-View)
 
 ## ✨ 核心功能
@@ -78,10 +79,11 @@ src/
 [PT_Masonry 社区](https://t.me/+wLPO7JyNz_o1YWRl) - 获取最新版本推送和问题反馈
 
 ### 更新日志
-**最新版本: v0.3.12**
-- 持续的性能优化和稳定性改进
-- 用户体验细节优化
-- Bug 修复和兼容性增强
+**最新版本: v0.3.17**
+- 列表缩略图支持悬浮大图，点击可在 iframe 中查看种子详情。
+- 瀑布流卡片复用原列表的下载和收藏操作，原列表按钮继续可用。
+- 优化瀑布流布局和图片懒加载，修复翻页和切换分区后的渲染问题。
+- 分类标签和卡片配色随站点配置更新，详情窗口记住上次调整的宽度。
 
 **v0.3.11 主要更新：**
 - ✨ 添加 iframe 宽度调整功能

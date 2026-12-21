@@ -2,7 +2,7 @@
  * 油猴头信息
  */
 // NOTE: 经常修改这里就行了
-export let version = '0.3.13';
+export let version = '0.3.17';
 
 export function config(mode) {
   console.log('<-------------------------- [userscript.config.js]');
@@ -12,14 +12,14 @@ export function config(mode) {
   return {
     version,
     name: {
-      '': 'PT瀑布流视图' + (mode == 'development' ? `[测试]` : ''),
-      en: 'PT_Fall-View' + (mode == 'development' ? `[test]` : '')
+      '': `PT瀑布流视图 [v${version} 性能优化版]` + (mode == 'development' ? `[测试]` : ''),
+      en: `PT_Fall-View [v${version} Performance]` + (mode == 'development' ? `[test]` : '')
     },
     icon: 'https://avatars.githubusercontent.com/u/23617963',
     // namespace: 'https://github.com/KesaubeEire/PT_Masonry_View_Svelte',
     description: {
-      '': 'PT瀑布流视图(2025重构)',
-      en: 'PT Fall/Masonry View (restructured 2025)'
+      '': `PT瀑布流视图（v${version} 性能优化版）`,
+      en: `PT Fall/Masonry View (v${version} performance build)`
     },
     author: 'Kesa',
     match: [

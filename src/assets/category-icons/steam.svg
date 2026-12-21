@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <circle cx="60" cy="60" r="48" fill="none" stroke="currentColor" stroke-width="6"/>
+  <g transform="translate(60 60) scale(1.15) translate(-60 -60)">
+  <path fill="currentColor" fill-rule="evenodd" d="M74 29a19 19 0 0 1 0 38h-1l-14 10a13 13 0 0 1-25 4l-21-9v-9l23 9c2-4 7-7 12-7l8-12a19 19 0 0 1 18-24Zm0 5a14 14 0 1 0 0 28 14 14 0 0 0 0-28ZM41 74l7 3a3 3 0 1 1-2 6l-7-3a9 9 0 1 0 2-6Z"/>
+  <circle cx="74" cy="48" r="10" fill="currentColor"/>
+  </g>
+</svg>

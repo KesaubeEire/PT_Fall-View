@@ -6,7 +6,9 @@
   import { notyf_lt } from '@/lib/notyf.js';
   import { Tool_Watch_Dom, getTextColor } from '@/lib/tools.js';
   import { CONFIG } from '@/siteConfig/mteam.js';
-  import { _isFallView, _textColor } from '@/stores';
+  import { _iframe_switch, _iframe_url, _isFallView, _show_hover_pic, _textColor } from '@/stores';
+  import hoverView from '@/lib/hoverView';
+  import { watchSiteConfig } from '@/lib/mteamSiteConfig';
 
   // ------------------------------------------
 
@@ -40,6 +42,11 @@
   // changeFallView 清理函数数组
   let fallViewCleanups = [];
 
+  // 原始表格节点：瀑布流开启时必须真正隐藏，避免与瀑布流双重布局/加载图片
+  let originalContentNodes = [];
+  const originalNodeState = new Map();
+  let hoveredThumbnail = null;
+
   // ------------------------------------------
 
   /** 主列表 dom */
@@ -51,7 +58,8 @@
   // ------------------------------------------
   // ## 主流程 劫持 XHR 和 Fetch 请求
   console.log('=====> 启动劫持 XHR 和 Fetch 请求 <=====');
-  const xhrCleanup = Launch_Hijack();
+  cleanupCallbacks.push(watchSiteConfig());
+  const xhrCleanup = Launch_Hijack({ paths: ['/search', '/system/getConf', '/system/sysConf'] });
   if (xhrCleanup) cleanupCallbacks.push(xhrCleanup);
 
   // ------------------------------------------
@@ -78,6 +86,14 @@
   if (cleanup2) cleanupCallbacks.push(cleanup2);
 
   onMount(() => {
+    const listEvents = new AbortController();
+    const options = { signal: listEvents.signal };
+    document.addEventListener('pointerover', showListPreview, options);
+    document.addEventListener('pointerout', leaveListPreview, options);
+    document.addEventListener('pointermove', moveListPreview, options);
+    document.addEventListener('click', openListDetail, { ...options, capture: true });
+    document.addEventListener('keydown', openListDetail, { ...options, capture: true });
+
     // 初始化 _textColor
     _changeStoreTextColor();
     // ------------------------------------------
@@ -107,6 +123,8 @@
       attributes: true,
       attributeFilter: ['style', 'class', 'data-theme'] // 监听可能影响 CSS 变量的属性
     });
+
+    return () => listEvents.abort();
   });
 
   onDestroy(() => {
@@ -144,6 +162,9 @@
     // 清理 fallView 观察者
     fallViewCleanups.forEach(cleanup => cleanup());
     fallViewCleanups = [];
+
+    // 离开页面前恢复原始表格，避免影响站点自身的卸载逻辑
+    setOriginalListVisibility(false);
 
     // 清理全局引用
     if (window.MteamFall_Svelte) {
@@ -188,6 +209,7 @@
 
   /** 页面销毁: 移除 .ant-pagination 元素 */
   function pageDestroy() {
+    clearListPreview();
     // 清理 pageInit 观察者
     if (pageInitCleanup) {
       pageInitCleanup();
@@ -218,7 +240,7 @@
 
         // NOTE: 这里判断下 url 是否包含 /api/torrent/search, 包含就接受, 不包含就拒绝
         // console.log(e.detail.url);
-        if (e.detail.url.includes('api/torrent/search') && !e.detail.body.includes('"mode":"waterfall"')) {
+        if (e.detail.url.includes('api/torrent/search') && !e.detail.body?.includes?.('"mode":"waterfall"')) {
           isAcceptSearch = true;
         } else {
           isAcceptSearch = false;
@@ -309,36 +331,75 @@
    * @param el
    */
   function add_Fall_DOM(el) {
-    // 找到 el.parentNode 的 .ant-spin-nested-loading 这个子结点
-    const contentNode = el.parentNode.querySelector('.ant-spin-container');
+    // 找到承载原始表格的容器。不同 M-Team 版本的外层结构略有差异，保留兜底。
+    const contentNode = el?.parentNode?.querySelector('.ant-spin-container') || el?.parentNode;
+    if (!contentNode) {
+      console.warn('[FALL]: 未找到原始表格容器，跳过瀑布流挂载');
+      return;
+    }
 
-    // 给 contentNode 这个元素上一个防止触摸并透明度减半的护罩
-    const shield = document.createElement('div');
-    shield.id = '_shield';
+    // 路由/分区切换时站点可能保留插件节点，必须复用真实节点，不能拿新建的临时对象做排除判断。
+    let shield = contentNode.querySelector('#_shield');
+    if (!shield) {
+      shield = document.createElement('div');
+      shield.id = '_shield';
 
-    // 点击 #_shield 弹一个带确认和取消按钮的 modal 框
-    shieldClickListener = () => {
-      // NOTE: 用 confirm 试了下, 发现 confirm 是阻塞的, 导致页面会卡住, 所以还是用个 modal 框吧
-      if (confirm('[PT-Fall]\n如果你认为你被阻挡了请点击确认\n这个阻挡效果会被取消\n这可能导致显示错误\n请确认您不在一般的瀑布流视图下\n比如您在逛论坛或者在发种之类的被遮挡了再点')) {
-        shield.style.display = 'none';
-      }
-    };
-    shield.addEventListener('click', shieldClickListener);
-
-    if (!contentNode.querySelector('#_shield')) {
+      // 点击 #_shield 弹一个带确认和取消按钮的 modal 框
+      shieldClickListener = () => {
+        // NOTE: 用 confirm 试了下, 发现 confirm 是阻塞的, 导致页面会卡住, 所以还是用个 modal 框吧
+        if (confirm('[PT-Fall]\n如果你认为你被阻挡了请点击确认\n这个阻挡效果会被取消\n这可能导致显示错误\n请确认您不在一般的瀑布流视图下\n比如您在逛论坛或者在发种之类的被遮挡了再点')) {
+          shield.style.display = 'none';
+        }
+      };
+      shield.addEventListener('click', shieldClickListener);
       contentNode.appendChild(shield);
     }
 
     // 在 shield 上加一个一模一样的另一个结点 Fall_DOM
-    const fallHolder = document.createElement('div');
-    fallHolder.id = '_fallHolder';
-
-    if (!contentNode.querySelector('#_fallHolder')) {
+    let fallHolder = contentNode.querySelector('#_fallHolder');
+    if (!fallHolder) {
+      fallHolder = document.createElement('div');
+      fallHolder.id = '_fallHolder';
       contentNode.appendChild(fallHolder);
-
-      // 将 Fall_DOM 作为 fallHolder 的子节点添加进 DOM
-      fallHolder.appendChild(Fall_DOM);
     }
+
+    // SPA 更新可能替换列表容器；确保唯一的 Fall_DOM 始终挂在当前容器下。
+    if (Fall_DOM.parentNode !== fallHolder) fallHolder.appendChild(Fall_DOM);
+
+    // 记录原始表格的直接子节点。后续用 display:none 真正停掉原表格的布局和图片加载，
+    // 而不是仅靠 shield 覆盖它；Fall_DOM / shield / 分页容器不参与隐藏。
+    originalContentNodes = Array.from(contentNode.children).filter(child => {
+      return child.id !== '_shield' && child.id !== '_fallHolder' && child !== pagination && child.id !== 'pagination';
+    });
+    setOriginalListVisibility($_isFallView);
+  }
+
+  /**
+   * 切换原始表格可见性。
+   * display:none 能避免原始表格继续参与 layout/paint，也能阻止尚未触发的懒加载图片进入视口。
+   */
+  function setOriginalListVisibility(isFallView) {
+    originalContentNodes.forEach(node => {
+      if (!originalNodeState.has(node)) {
+        originalNodeState.set(node, {
+          display: node.style.display,
+          ariaHidden: node.getAttribute('aria-hidden'),
+          inert: node.inert
+        });
+      }
+
+      if (isFallView) {
+        node.style.display = 'none';
+        node.setAttribute('aria-hidden', 'true');
+        node.inert = true;
+      } else {
+        const state = originalNodeState.get(node);
+        node.style.display = state.display;
+        if (state.ariaHidden === null) node.removeAttribute('aria-hidden');
+        else node.setAttribute('aria-hidden', state.ariaHidden);
+        node.inert = state.inert;
+      }
+    });
   }
 
   /** 切换瀑布流视图
@@ -348,11 +409,13 @@
   let _mx_next_max_width = ''; // next 风格记录 maxWidth 值, 用于切换瀑布流时还原 maxWidth 值
   let _mx_next_padding = ''; // next 风格记录 padding-left 值, 用于切换瀑布流时还原 padding-left 值
   function changeFallView(isFallView) {
+    clearListPreview();
     // 清理之前的观察者
     fallViewCleanups.forEach(cleanup => cleanup());
     fallViewCleanups = [];
 
     // 切换瀑布流视图
+    setOriginalListVisibility(isFallView);
     Fall_DOM.style.display = isFallView ? 'block' : 'none';
 
     const cleanup1 = Tool_Watch_Dom('#_fallHolder', el => {
@@ -385,6 +448,52 @@
     fallViewCleanups.push(cleanup4);
   }
   window.changeFallView = changeFallView;
+
+  function getListThumbnail(target) {
+    if ($_isFallView || $_iframe_switch || !(target instanceof Element)) return null;
+    const image = target.closest('img.torrent-list__thumbnail')
+      || target.closest('.ant-image')?.querySelector('img.torrent-list__thumbnail');
+    return image?.closest('tbody tr') && image.closest(CONFIG.TL_Selector) ? image : null;
+  }
+
+  function showListPreview(event) {
+    if (!$_show_hover_pic || event.pointerType === 'touch') return;
+    const image = getListThumbnail(event.target);
+    if (!image?.complete || !image.naturalWidth || image.closest('.ant-image-error') || image === hoveredThumbnail) return;
+    hoveredThumbnail = image;
+    hoverView.handleMouseOver(event, image);
+  }
+
+  function leaveListPreview(event) {
+    if (hoveredThumbnail && getListThumbnail(event.relatedTarget) !== hoveredThumbnail) clearListPreview();
+  }
+
+  function moveListPreview(event) {
+    if (hoveredThumbnail?.isConnected && $_show_hover_pic) hoverView.handleMouseMove(event);
+    else if (hoveredThumbnail) clearListPreview();
+  }
+
+  function clearListPreview() {
+    if (!hoveredThumbnail) return;
+    hoveredThumbnail = null;
+    hoverView.clearPreview();
+  }
+
+  function openListDetail(event) {
+    if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
+    const image = getListThumbnail(event.target);
+    const link = image?.closest('tr')?.querySelector('a[href*="/detail/"]');
+    if (!link) return;
+    const url = new URL(link.href);
+    if (url.origin !== location.origin || !new RegExp('^/detail/[0-9]+/?$').test(url.pathname)) return;
+
+    // Capture before the site's Ant Design image preview handles the event.
+    event.preventDefault();
+    event.stopPropagation();
+    clearListPreview();
+    $_iframe_url = url.href;
+    $_iframe_switch = 1;
+  }
 
   //NOTE: 对有没有搜索项进行 payload 比较, 让存在搜索项的搜索单独成页
   //NOTE: 但是因为强制切页了, 所以这个功能就先搁置吧

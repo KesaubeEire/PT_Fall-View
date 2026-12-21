@@ -1,10 +1,9 @@
 <!-- 根据 /search 数据生成瀑布流 -->
 <script>
-  import Masonry from 'svelte-bricks';
+  import Masonry from '@/component/Masonry.svelte';
   import MteamCard from './Mteam_Card.svelte';
-  import { _card_layout, _mt_label, _mt_categories } from '../stores';
+  import { _card_layout } from '../stores';
   import { CONFIG } from '@/siteConfig/mteam.js';
-  import { __JsonParse } from '@/lib/tools';
 
   // --------------------------------------
   /** 列表原始数据 */
@@ -52,7 +51,7 @@
     console.log('Mteam_Fall:New:\t' + list.length + ' (有效数据: ' + validList.length + ')');
 
     if (validList.length === 0) {
-      console.warn('Mteam_Fall: 没有有效数据，跳过更新');
+      if (clearPage) clearList();
       return;
     }
 
@@ -122,26 +121,6 @@
     viewFocus(fallContainer, pos);
   }
 
-  // 从 localstorage => persist:persist => sysinfo.sysConf.TORRENT_LABEL_CONFIG 获取 tag / category 信息
-  /** mteam -> localstorage => persist:persist  */
-  let mt__ls__p_p;
-  let store_label;
-  let store_categories;
-  try {
-    mt__ls__p_p = __JsonParse(localStorage.getItem('persist:persist'));
-    store_label = mt__ls__p_p.sysinfo?.sysConf?.TORRENT_LABEL_CONFIG;
-    store_categories = mt__ls__p_p.sysinfo?.categoryList?.categorys;
-    if (store_label) $_mt_label = store_label;
-    if (store_categories) $_mt_categories = store_categories;
-    // console.log(mt__ls__p_p);
-    // console.log(store_label);
-    // console.log('--------------------------');
-    // console.log($_mt_categories);
-    // console.log('--------------------------');
-  } catch (error) {
-    console.error(error);
-    console.log(mt__ls__p_p);
-  }
 </script>
 
 <!-- 容器元素 -->

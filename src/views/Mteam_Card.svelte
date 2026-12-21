@@ -73,13 +73,23 @@ let __torrentInfo =  {
   import { fade } from 'svelte/transition';
   import { notyf_lt } from '@/lib/notyf';
   import { onMount, onDestroy } from 'svelte';
-  import { _card_detail, _iframe_switch, _iframe_url, _show_hover_pic, _block_gay, _card_radius, _mt_label, _mt_categories, _pic_failed_showInfo } from '@/stores';
+  import { _card_detail, _iframe_switch, _iframe_url, _show_hover_pic, _block_gay, _card_radius, _mt_categories, _pic_failed_showInfo } from '@/stores';
   import { cate_pic_baseUrl, CONFIG } from '@/siteConfig/mteam';
   import IconComment from '@/assets/icon_comment.svelte';
   import { HoverView } from '@/lib/hoverView';
   import _PicErrorLOGO from '@/assets/pic_error.svg';
   import _PicNoLOGO from '@/assets/pic_no.svg';
   import { getTextColor } from '@/lib/tools';
+  import { observeLazyImage } from '@/lib/lazyImage';
+  import { mountTorrentActions } from '@/lib/torrentActions';
+  import MteamTag from '@/component/MteamTag.svelte';
+  import { mtTagPresentation } from '@/lib/mteamSiteConfig';
+  import { torrentLabels, categoryName } from '@/lib/mteamLabels';
+  import categoryIconNames from '@/assets/category-icons/categories.json';
+
+  const categoryIcons = import.meta.glob('../assets/category-icons/*.svg', { eager: true, query: '?inline', import: 'default' });
+  $: categoryIconName = categoryIconNames[torrentInfo.category];
+  $: categoryIcon = categoryIcons['../assets/category-icons/' + categoryIconName + '.svg'];
 
   //---------------------------------------------
   /** 父传值: 种子信息*/
@@ -198,7 +208,7 @@ let __torrentInfo =  {
     _cateLink = `https://${location.host}/browse?cat=` + torrentInfo.category;
 
     // 判断分类是否在 CONFIG.CATEGORY 中
-    if (!CONFIG.CATEGORY[torrentInfo.category]) {
+    if (!CONFIG.CATEGORY[torrentInfo.category] && !$_mt_categories[torrentInfo.category]) {
       // NOTE: 未知分类, 用 svg 占位, 并通知用户
       notyf_lt.open({
         type: 'warning',
@@ -211,56 +221,16 @@ let __torrentInfo =  {
       };
     }
 
-    _cateAlt = $_mt_categories[torrentInfo.category]?.nameChs ?? CONFIG.CATEGORY[torrentInfo.category]?.alt ?? '未知分类';
+    _cateAlt = categoryName($_mt_categories[torrentInfo.category], $mtTagPresentation.language) || CONFIG.CATEGORY[torrentInfo.category]?.alt || '未知分类';
     _catePic = $_mt_categories[torrentInfo.category]?.image ? cate_pic_baseUrl + $_mt_categories[torrentInfo.category].image : CONFIG.CATEGORY[torrentInfo.category]?.src ?? '';
-    _cateColor = CONFIG.CATEGORY[torrentInfo.category]?.color ?? _defaultColor;
-    _cateFontColor = _cateColor ? getTextColor(_cateColor) : 'black';
+    const fallbackColor = CONFIG.CATEGORY[torrentInfo.category]?.color ?? _defaultColor;
+    _cateColor = `var(--pt-category-bg, ${fallbackColor})`;
+    _cateFontColor = `var(--pt-category-color, ${getTextColor(fallbackColor)})`;
   }
 
   //---------------------------------------------
-  // ## NOTE: "labelsNew" (tag) 处理, 旧 tag 保持原样
-  // 处理新标签
-  let _labelsNew = [];
-  $: {
-    _labelsNew = [];
-    if (torrentInfo.labelsNew.length) {
-      // console.log(torrentInfo.labelsNew);
-
-      _labelsNew = torrentInfo.labelsNew
-        .map(labelKey => {
-          if (CONFIG.TAG[labelKey]) {
-            return {
-              key: labelKey,
-              config: CONFIG.TAG[labelKey]
-            };
-          } else if ($_mt_label) {
-            console.warn('[FALL]: 存在本地没有的 tag: ', labelKey);
-
-            let res;
-            for (const key in $_mt_label) {
-              if (labelKey == $_mt_label[key].tag) {
-                res = $_mt_label[key];
-                break;
-              }
-            }
-
-            if (res) {
-              // console.log(res);
-              // console.log($_mt_label);
-
-              return {
-                key: labelKey,
-                config: res
-              };
-            }
-          }
-          return null;
-        })
-        .filter(Boolean);
-
-      // console.log(_labelsNew);
-    }
-  }
+  // Merge legacy flags with new API labels once for both card views.
+  $: _labelsNew = torrentLabels(torrentInfo.labelsNew, torrentInfo.labels);
 
   //---------------------------------------------
   // ## 文件大小整理
@@ -288,52 +258,18 @@ let __torrentInfo =  {
   /** 下载和收藏按钮 holder 的 dom */
   let dlclElement_inner;
   let dlclElement_outer;
+  const actionCleanups = new Map();
 
   /** 拿到下载和收藏按钮的 Dom
    * @param torrentID 种子ID
    * @param dlcl 下载和收藏按钮 holder 的 dom
    */
   function get__DOWN_and_COLLET__Dom(torrentID, dlcl) {
-    // TODO: 拿到起作用的按钮, 生成代理按钮 / 切页后拿到代理按钮
-    // 1. 匹配所有 /detail/数字id 的链接
-    const detailLinks = document.querySelectorAll(`a[href^="/detail/${torrentID}"]`);
-
-    // 2. 遍历这些链接并收集对应的按钮
-    const targetButtons = [];
-
-    detailLinks.forEach(link => {
-      // 3. 验证是否为数字ID格式
-      if (!/\/detail\/\d+/.test(link.href)) return;
-
-      // 4. 向上查找最近的 <tr> 祖先元素
-      const tr = link.closest('tr');
-
-      // 5. 在所在行中查找目标按钮
-      if (tr) {
-        tr.querySelectorAll('button').forEach(button => {
-          // 6. 检查按钮是否包含指定样式的图标
-          if (button.querySelector('span.ant-btn-icon')) {
-            targetButtons.push(button);
-          }
-        });
-      }
-    });
-
-    if (targetButtons.length) {
-      targetButtons[0].style.margin = 0;
-
-      // 7. 去重处理 (同一行可能有多个按钮)
-      const uniqueButtons = [...new Set(targetButtons)];
-      // console.log('找到的按钮:', uniqueButtons);
-
-      // 8. 安在 holder 上
-      // 将按钮放到容器
-      uniqueButtons.forEach(button => {
-        dlcl.appendChild(button);
-      });
-    } else {
+    actionCleanups.get(dlcl)?.();
+    const cleanup = mountTorrentActions(torrentID, dlcl, () => {
       notyf_lt.error('没找到捏, 建议在种子详情里下载收藏~');
-    }
+    });
+    if (cleanup) actionCleanups.set(dlcl, cleanup);
   }
 
   //---------------------------------------------
@@ -411,8 +347,8 @@ let __torrentInfo =  {
   }
   /** lazy_load: pic dom */
   let imgElement;
-  /** lazy_load: observer */
-  let observer;
+  /** lazy_load: shared observer cleanup */
+  let stopLazyImage = () => {};
   /** lazy_load: pic 是否已加载 */
   let isLoaded = false;
 
@@ -444,21 +380,8 @@ let __torrentInfo =  {
   //---------------------------------------------
   onMount(() => {
     // lazy_load: 初始化观察器
-    if (!isLoaded) {
-      observer = new IntersectionObserver(
-        entries => {
-          entries.forEach(entry => {
-            if (entry.isIntersecting) {
-              loadRealImage();
-              observer.unobserve(imgElement); // 加载后停止观察
-            }
-          });
-        },
-        {
-          rootMargin: '100px' // 提前100px加载
-        }
-      );
-      if (imgElement && !isLoaded) observer.observe(imgElement);
+    if (!isLoaded && imgElement) {
+      stopLazyImage = observeLazyImage(imgElement, loadRealImage);
 
       // 视图聚焦每次加载的第一个图片
       if (torrentInfo.pt_fall_highlight) {
@@ -476,33 +399,30 @@ let __torrentInfo =  {
   });
 
   onDestroy(() => {
-    // lazy_load: 清理观察器
-    if (observer) observer.disconnect();
+    // lazy_load: 取消共享观察器注册
+    stopLazyImage();
+    actionCleanups.forEach(cleanup => cleanup());
   });
 </script>
 
-<div class="card_holder" bind:this={card_holder} style:--borderRadius={$_card_radius.enabled ? $_card_radius.value + 'px' : '0'}>
+<div class="card_holder" bind:this={card_holder} style:--borderRadius={$_card_radius.enabled ? $_card_radius.value + 'px' : '0'} style:background-color={_cateColor}>
   <!-- NOTE: 分区类别 -->
   {#if $_card_detail.category}
     <div
       class="card-category"
       data-href={_cateLink}
-      style="
-      background-color: {_cateColor ?? 'transparent'};
-      color: {_cateFontColor}"
+      style:color={_cateFontColor}
     >
       <!-- 分类图标 -->
-      <img class="card_category-img" src={_catePic} alt={_cateAlt} />
-
-      &nbsp;&nbsp;
+      {@render categoryImage()}
 
       <!-- 分类名称 -->
-      {_cateAlt}
+      <MteamTag tag={_cateAlt} category={$_mt_categories[torrentInfo.category]} />
     </div>
   {/if}
 
   <!-- 种子标题 -->
-  <div class="card_title" style={`background-color: ${_cateColor + '10'}`}>
+  <div class="card_title" style:color={_cateFontColor}>
     <!-- 
         NOTE: 
         属性	            作用
@@ -519,13 +439,13 @@ let __torrentInfo =  {
   </div>
 
   <!-- 种子图片 -->
-  <div class="card_pic" style="min-height: {overlayContentHeight + 24}px;" style:--cateColor={_cateColor + 'b0'}>
+  <div class="card_pic" style="min-height: {overlayContentHeight + 24}px;">
     <!-- <img src={torrentInfo.imageList[0]} alt={torrentInfo.imageList[0]} /> -->
 
     {#if !_picError}
       {#if $_block_gay && torrentInfo.category == 440}
         <!-- NOTE: Gay -->
-        <div class="pic_error" style="  background-color: {_cateColor}">
+        <div class="pic_error">
           <div>
             <img style="height: 100%; width:60px; border-radius:20px;" src={static_gay_warn} alt="pic error" />
           </div>
@@ -571,7 +491,7 @@ let __torrentInfo =  {
         <div>
           <img style="height: 100%;width: 100px;" src={_PicErrorLOGO} alt="pic error" />
         </div>
-        <div class="ant-typography" style="color: {getTextColor(_cateColor)}; font-size:16px;">图片加载失败</div>
+        <div class="ant-typography" style="color: {_cateFontColor}; font-size:16px;">图片加载失败</div>
       </div>
     {/if}
 
@@ -697,12 +617,10 @@ let __torrentInfo =  {
             color: {_cateFontColor}"
         >
           <!-- 分类图标 -->
-          <img class="card_category-img card_category_square" style="width: 36px;height: 36px;" src={_catePic} alt={_cateAlt} />
-
-          &nbsp;&nbsp;
+          {@render categoryImage(true)}
 
           <!-- 分类名称 -->
-          {_cateAlt}
+          <MteamTag tag={_cateAlt} category={$_mt_categories[torrentInfo.category]} />
         </div>
 
         <!-- 种子内信息_主标题 -->
@@ -729,27 +647,11 @@ let __torrentInfo =  {
           if ((val & 2) === 2) { ret.push("dub"); 国配 }
           if ((val & 4) === 4) { ret.push("sub"); 中字 } 
         -->
-        {#if Number(torrentInfo.labels) || _labelsNew.length}
+        {#if _labelsNew.length}
           <div class="cl-tags">
-            <!--  旧标签 Tags -->
-            {#if (Number(torrentInfo.labels) & 1) === 1}
-              <div class="_tag _tag_diy">DIY</div>
-            {/if}
-            {#if (Number(torrentInfo.labels) & 2) === 2}
-              <div class="_tag _tag_dub">国配</div>
-            {/if}
-            {#if (Number(torrentInfo.labels) & 4) === 4}
-              <div class="_tag _tag_sub">中字</div>
-            {/if}
-
-            <!--  新标签 Tags -->
-            {#if _labelsNew.length != 0}
-              {#each _labelsNew as label}
-                <div class="_tag" style="background-color: {label.config.bgColor}; color: {label.config.color}">
-                  {label.key}
-                </div>
-              {/each}
-            {/if}
+            {#each _labelsNew as label}
+              <MteamTag tag={label} />
+            {/each}
           </div>
         {/if}
 
@@ -795,12 +697,7 @@ let __torrentInfo =  {
               }}
               on:click|stopPropagation={e => {
                 get__DOWN_and_COLLET__Dom(torrentInfo.id, dlclElement_inner);
-                // NOTE: 记得提醒用户 => 原列表的这玩意儿会消失
-                // 记得让这玩意儿消失
-                e.target.style.display = 'none';
-                // console.log(e);
               }}
-              title="(原列表的这俩按钮会消失)"
               style="
                 background-color: inherit; border-color:transparent"
             >
@@ -859,9 +756,7 @@ let __torrentInfo =  {
   {#if _card_detail_show || ($_pic_failed_showInfo && (_picError || _picNone))}
     <div
       class="card_info"
-      style="
-        background-color: {_cateColor ? _cateColor + 'b0' : 'transparent'};
-        color: {_cateFontColor}"
+      style:color={_cateFontColor}
     >
       <!-- NOTE: 显示置顶和免费在图片 index 处 -->
 
@@ -878,29 +773,11 @@ let __torrentInfo =  {
         if ((val & 2) === 2) { ret.push("dub"); 国配 }
         if ((val & 4) === 4) { ret.push("sub"); 中字 } 
       -->
-      {#if $_card_detail.tags && (Number(torrentInfo.labels) || _labelsNew.length)}
+      {#if $_card_detail.tags && _labelsNew.length}
         <div class="cl-tags">
-          <!--  旧标签 Tags -->
-          {#if (torrentInfo.labels & 1) === 1}
-            <div class="_tag _tag_diy">DIY</div>
-          {/if}
-          {#if (torrentInfo.labels & 2) === 2}
-            <div class="_tag _tag_dub">国配</div>
-          {/if}
-          {#if (torrentInfo.labels & 4) === 4}
-            <div class="_tag _tag_sub">中字</div>
-          {/if}
-
-          <!--  新标签 Tags -->
-          {#if _labelsNew.length != 0}
-            {#each _labelsNew as label}
-              <div class="_tag" style="background-color: {label.config.bgColor}; color: {label.config.color}">
-                {label.key}
-                <!-- {label.config.color} -->
-                <!-- {label.config.bgColor} -->
-              </div>
-            {/each}
-          {/if}
+          {#each _labelsNew as label}
+            <MteamTag tag={label} />
+          {/each}
         </div>
       {/if}
 
@@ -908,15 +785,9 @@ let __torrentInfo =  {
       {#if $_card_detail.download_collect}
         <div class="card_info-item card_info__dl_and_cl" bind:this={dlclElement_outer}>
           <button
-            on:click={e => {
+            on:click|stopPropagation={e => {
               get__DOWN_and_COLLET__Dom(torrentInfo.id, dlclElement_outer);
-
-              // NOTE: 记得提醒用户 => 原列表的这玩意儿会消失
-              // 记得让这玩意儿消失
-              e.target.style.display = 'none';
-              // console.log(e);
             }}
-            title="(原列表的这俩按钮会消失)"
             style="
               background-color: {_cateColor ? _cateColor : 'transparent'};
               color: {_cateFontColor} ;
@@ -962,6 +833,23 @@ let __torrentInfo =  {
   {/if}
 </div>
 
+{#snippet categoryImage(large = false)}
+  {#if categoryIcon}
+    {#if categoryIconName === 'warning' || categoryIconName === 'milky'}
+      <img class="card_category_icon card_category_icon_color" class:card_category_icon_large={large} src={categoryIcon} alt="" />
+    {:else}
+      <span
+        class="card_category_icon"
+        class:card_category_icon_large={large}
+        style:--icon={'url("' + categoryIcon + '")'}
+        aria-hidden="true"
+      ></span>
+    {/if}
+  {:else if _catePic}
+    <img class="card_category-img" class:card_category_square={large} src={_catePic} alt="" />
+  {/if}
+{/snippet}
+
 <style scoped>
   .card_holder {
     border-radius: var(--borderRadius);
@@ -972,8 +860,6 @@ let __torrentInfo =  {
   .card-category {
     height: 20px;
     padding: 0 2px;
-    border: 1px;
-    background: black;
     color: white;
     font-weight: 900;
     overflow: hidden;
@@ -983,6 +869,26 @@ let __torrentInfo =  {
     display: flex;
     align-items: center;
     justify-content: center;
+    gap: 4px;
+  }
+
+  .card_category_icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    background-color: currentColor;
+    mask: var(--icon) center / contain no-repeat;
+  }
+
+  .card_category_icon_color {
+    background-color: transparent;
+    mask: none;
+    object-fit: contain;
+  }
+
+  .card_category_icon_large {
+    width: 36px;
+    height: 36px;
   }
 
   /* 卡片种类tag预览图 */
@@ -1100,18 +1006,6 @@ let __torrentInfo =  {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
     font-size: 12px;
   }
-  ._tag_diy {
-    color: #ffffff;
-    background-color: rgb(90, 189, 72);
-  }
-  ._tag_dub {
-    color: #ffffff;
-    background-color: rgb(90, 59, 20);
-  }
-  ._tag_sub {
-    color: #ffffff;
-    background-color: rgb(59, 74, 127);
-  }
   ._tag_discount_50 {
     background-color: rgb(255, 85, 0);
     color: #ffffff;
@@ -1128,7 +1022,6 @@ let __torrentInfo =  {
     justify-content: center;
     /* flex-direction: column; */
 
-    background-color: var(--cateColor);
   }
 
   .card_pic img {

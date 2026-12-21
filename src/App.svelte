@@ -13,7 +13,7 @@
 -->
 <script>
   import { fade } from 'svelte/transition';
-  import { _iframe_switch, _iframe_url, _side_panel_switch, _textColor } from './stores';
+  import { _iframe_switch, _iframe_url, _iframe_width, _side_panel_switch, _textColor } from './stores';
   import { mount, onDestroy } from 'svelte';
   import EntryMteam from './views/Entry_Mteam.svelte';
   import FlowPanel from './component/flowPanel.svelte';
@@ -37,7 +37,8 @@
 
   // ------------------------------------------------
   /** iframe 宽度状态 */
-  let iframeWidth = 1000;
+  const savedIframeWidth = Number($_iframe_width);
+  let iframeWidth = Math.max(1000, Math.min(Number.isFinite(savedIframeWidth) ? savedIframeWidth : 1000, window.innerWidth * 0.95));
   /** 是否正在拖拽调整宽度 */
   let isDragging = false;
   /** iframe 遮罩层，拖拽时显示 */
@@ -76,6 +77,7 @@
   }
 
   function onMouseUp() {
+    if (isDragging) $_iframe_width = iframeWidth;
     isDragging = false;
     showOverlay = false;
     // 恢复文本选择

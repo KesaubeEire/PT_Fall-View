@@ -57,6 +57,8 @@ const persistStore = (key, initialValue) => {
 export const _iframe_switch = writable(0);
 /** iframe 网址 */
 export const _iframe_url = writable('');
+/** iframe 详情宽度，按站点保存在 Kesa:Fall 设置中 */
+export const _iframe_width = persistStore('_iframe_width', 1000);
 
 // ----------------------------------------------------------------
 /** 是否为瀑布流视图 */

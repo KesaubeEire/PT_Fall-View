@@ -6,6 +6,7 @@
 export function Launch_Hijack(param = { path: '/search', method: 'POST' }) {
   // 提取参数并设置默认值
   const path = param.path || '/search';
+  const paths = param.paths || [path];
   const method = param.method || 'POST';
 
   // 确保必要的API可用（在document-start阶段检查）
@@ -23,12 +24,9 @@ export function Launch_Hijack(param = { path: '/search', method: 'POST' }) {
   const requestMetadataMap = new WeakMap();
   const capturedFlags = new WeakSet();
 
-  // 检查是否为目标请求
-  /** @type {(url: string, requestMethod: string) => boolean} */
-  function isTargetRequest(url, requestMethod) {
-    if (!url.includes(path)) return false;
-    if (requestMethod.toUpperCase() !== method.toUpperCase()) return false;
-    return true;
+  function findTargetPath(url, requestMethod) {
+    if (requestMethod.toUpperCase() !== method.toUpperCase()) return;
+    return paths.find(item => String(url).includes(item));
   }
 
   // 解析响应内容
@@ -56,7 +54,7 @@ export function Launch_Hijack(param = { path: '/search', method: 'POST' }) {
   /** @type {(xhr: XMLHttpRequest) => void} */
   function captureResponseData(xhr) {
     const metadata = requestMetadataMap.get(xhr);
-    if (!metadata || !metadata.isTarget || capturedFlags.has(xhr)) {
+    if (!metadata?.path || capturedFlags.has(xhr)) {
       return;
     }
 
@@ -68,7 +66,7 @@ export function Launch_Hijack(param = { path: '/search', method: 'POST' }) {
       };
 
       // 触发自定义事件
-      const event = new CustomEvent(`res>${method}->${path}`, { detail: responseData });
+      const event = new CustomEvent(`res>${method}->${metadata.path}`, { detail: responseData });
       window.dispatchEvent(event);
       capturedFlags.add(xhr);
     } catch (e) {
@@ -82,7 +80,7 @@ export function Launch_Hijack(param = { path: '/search', method: 'POST' }) {
     const metadata = {
       method: method.toUpperCase(),
       url: url,
-      isTarget: isTargetRequest(url, method)
+      path: findTargetPath(url, method)
     };
     requestMetadataMap.set(this, metadata);
     return nativeOpen.apply(this, arguments);
@@ -92,7 +90,7 @@ export function Launch_Hijack(param = { path: '/search', method: 'POST' }) {
   XMLHttpRequest.prototype.send = function(body) {
     const metadata = requestMetadataMap.get(this);
 
-    if (metadata?.isTarget) {
+    if (metadata?.path) {
       const originalOnReadyStateChange = this.onreadystatechange;
       const originalOnLoad = this.onload;
 
@@ -117,7 +115,7 @@ export function Launch_Hijack(param = { path: '/search', method: 'POST' }) {
       };
 
       // 触发请求事件
-      const event = new CustomEvent(`req>${method}->${path}`, { detail: reqBody });
+      const event = new CustomEvent(`req>${method}->${metadata.path}`, { detail: reqBody });
       window.dispatchEvent(event);
     }
 
@@ -129,26 +127,24 @@ export function Launch_Hijack(param = { path: '/search', method: 'POST' }) {
     window.fetch = async function(...args) {
       const [input, init = {}] = args;
       const url = typeof input === 'string' ? input : (input instanceof Request ? input.url : String(input));
-      const requestMethod = (init.method || 'GET').toUpperCase();
+      const requestMethod = (init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+      const requestPath = findTargetPath(url, requestMethod);
       const requestBody = init.body;
 
-      // 检查是否为目标请求
-      const isTarget = isTargetRequest(url, requestMethod);
-
       // 触发请求事件
-      if (isTarget) {
+      if (requestPath) {
         console.log(`[PT-Fall] fetch: ${requestMethod} ${url}`, performance.now());
         const reqBody = {
           url: url,
           body: requestBody instanceof Document ? requestBody.documentElement.textContent || '[Document]' : requestBody
         };
-        const event = new CustomEvent(`req>${method}->${path}`, { detail: reqBody });
+        const event = new CustomEvent(`req>${method}->${requestPath}`, { detail: reqBody });
         window.dispatchEvent(event);
       }
 
       // 调用原生fetch
       return nativeFetch.apply(this, args).then(response => {
-        if (isTarget) {
+        if (requestPath) {
           // 克隆响应以便读取
           const responseClone = response.clone();
 
@@ -167,7 +163,7 @@ export function Launch_Hijack(param = { path: '/search', method: 'POST' }) {
               data: isJson ? JSON.stringify(data) : data
             };
 
-            const event = new CustomEvent(`res>${method}->${path}`, { detail: responseData });
+            const event = new CustomEvent(`res>${method}->${requestPath}`, { detail: responseData });
             window.dispatchEvent(event);
 
             // 返回原始响应
